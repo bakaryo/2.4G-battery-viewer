@@ -1,0 +1,63 @@
+name: build
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust (GNU toolchain, bundled lld)
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          rustup default stable-x86_64-pc-windows-gnu
+          rustup target add x86_64-pc-windows-gnu
+          rustc --version
+          cargo --version
+
+      - name: Prepare embedded Python runtime
+        shell: pwsh
+        run: |
+          $version = '3.13.9'
+          New-Item -ItemType Directory -Force -Path 'runtime/python' | Out-Null
+          Invoke-WebRequest -Uri ("https://www.python.org/ftp/python/" + $version + "/python-" + $version + "-embed-amd64.zip") -OutFile python-embed.zip
+          Expand-Archive python-embed.zip -DestinationPath 'runtime/python' -Force
+          Remove-Item python-embed.zip
+
+      - name: Download portable NSIS
+        shell: pwsh
+        run: |
+          $nsis = "$env:RUNNER_TEMP\nsis"
+          New-Item -ItemType Directory -Force -Path $nsis | Out-Null
+          Invoke-WebRequest -Uri 'https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis-3.0.4.2/nsis-3.0.4.2.7z' -OutFile "$env:RUNNER_TEMP\nsis.7z"
+          7z x "$env:RUNNER_TEMP\nsis.7z" "-o$nsis" -y | Out-Null
+          "NSIS_MAKENSIS=$nsis\makensis.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build (pack + portable zip + installer + SHA256SUMS)
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File release.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'release.ps1 failed' }
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: WirelessBattery-windows-x64
+          path: dist/release/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/release/*
+          generate_release_notes: true

@@ -1,19 +1,24 @@
-# Python 缓存（字节码里会嵌入本机绝对路径）
+# 构建产物
+tray-app/target/
+dist/
+build/
+
+# 安装副本（install.ps1 复制到项目内的运行目录）
+app/
+
+# Python
 __pycache__/
 *.pyc
 *.pyo
 
-# 运行时产生的文件
-tray_pid.txt
-tray_debug.log
-_dbg*.txt
-_hidcap.log
+# 随包 Python 运行时（约 20 MB，不入库；本地/CI 从 python.org 下载 embeddable 包）
+runtime/
 
-# 个人设置（刷新间隔 / 开机自启开关）
-tray_config.json
+# 发布压缩包 / git bundle
+*.zip
+*.bundle
 
-# 编辑器 / 系统
-.vscode/
-.idea/
-Thumbs.db
-desktop.ini
+# 本机工具链 / 数据
+.tools/
+data/
+*.log

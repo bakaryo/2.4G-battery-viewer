@@ -1,200 +1,159 @@
-# 设备电量查看器
+# Wireless Battery · 无线外设电量
 
-Windows 上读取 2.4G 无线外设电量的小工具。**纯 ctypes 调系统 DLL，零第三方依赖**——
-不用 hidapi、不用 pystray、不用 Pillow、不用 pywin32，装了 Python 就能跑。
+Windows 上读取 2.4G 无线外设电量的小工具。**Rust 原生外壳 + Python HID 后端**，装上即用，不依赖 Electron / 浏览器；**不联网、不写日志、不上传任何数据**。
+
+界面是 Material 风格的浅色紧凑面板（446×627）：任务栏小窗口 + **单个**托盘图标（显示所有设备中最低的电量）+ 每 2 秒实时刷新，电量跌破 **20% / 10%** 时弹 Windows 通知并写明设备全名。
+
+![主面板](docs/panel.png)
+
+本项目是 **[yszyszysz233/2.4G-battery-viewer](https://github.com/yszyszysz233/2.4G-battery-viewer)** 的 Rust 重写 / 衍生版本（上游是纯 Python + ctypes 版本）。改成 Rust 原生外壳的原因：托盘、任务栏、通知、单实例这些系统集成更稳，分发时只有一个安装包，用户不用自己装 Python。
 
 ## ⚠️ 只支持这两台设备
 
-这**不是一个通用工具**。协议是逆向我们这两台具体设备得到的——换成别的鼠标或耳机，
-大概率一个字节都读不出来（界面会显示「没有可用的读取方式」）。
+这**不是一个通用工具**。协议是逆向我们这两台具体设备得到的——换成别的鼠标或键盘，大概率一个字节都读不出来（界面会显示「未连接 / 读数异常」）。
 
 | 设备 | VID:PID | 读取方式 |
 |---|---|---|
-| ATK / VXE 无线鼠标 | `373B:1216` | usage page `0xFF05`，Report ID `0x08`，请求 `7D 72 02 00 01 07 01`，电量取回复第 7 字节 |
-| DARKRIM SHADOW 耳机（杰理方案 dongle） | `3654:6901` | 私有 TLV 协议：`CRC16-CCITT-FALSE` over `帧[1:10+len]`（大端），TLV `0x01` 即电量 |
+| 罗技 G PRO X SUPERLIGHT 2 SE | `046D:C547` | LIGHTSPEED 接收器，Logitech HID++ 2.0 特性 `0x1004`，直接读设备上报的真实百分比与充电状态 |
+| Valkyrie VK75 | `05AC:024F` | 2.4G 接收器，厂商接口 `FF60:0061`，私有协议（33 字节、report id `0x00`、CRC 校验；校验失败即丢弃该帧） |
 
-**你的设备不在这两行里？** 别硬改这个仓库，往下看「用 prompt 做一份你自己的」。
+**你的设备不在这两行里？** 别硬改这个仓库——看下面「用 prompt 做一份你自己的」。
 
-## 使用方法
+## 功能
 
-```bash
-python my_devices.py
+| 功能 | 说明 |
+|---|---|
+| 任务栏窗口 | 启动即出现独立小窗口，任务栏有单独的按钮和图标 |
+| 单托盘图标 | 图标上的数字 = 所有设备里**最低**的电量（≥60% 深靛 / 30–59% 琥珀 / <30% 红 / 未知灰）；悬停 tooltip 列出每台设备电量与更新时间 |
+| 每 2 秒实时刷新 | 面板与托盘同步；没有「刷新间隔」设置，也没有手动刷新按钮的依赖，底部「立即刷新」只做一次立即拉取 |
+| 20% / 10% 通知 | 标题「<设备全名> 电量不足」，正文写设备全名、鼠标/键盘、剩余电量与阈值；同一阈值同一放电周期只提醒一次，充电时清除 |
+| 进程优先级 | 低 / 低于正常 / 中（正常），**最高只到「中」**；同时作用于 Rust 外壳和 Python 后端 |
+| 开机自启 | 快捷方式放「启动」文件夹，任务管理器 →「启动」里能直接看到、启用/禁用 |
+| 单实例 | 重复启动只把已有窗口叫到前台，不会开第二个进程 |
+| 低占用 | Rust 进程任务管理器内存约 2–3 MB，空闲 CPU 约 0.1% |
+| 应用身份 | 通知和任务栏显示「Wireless Battery」，不是 exe 文件名（AUMID `WirelessBattery.Desktop`） |
+
+## 安装
+
+### 从 Releases 安装（普通用户，推荐）
+
+去 [Releases](https://github.com/bakaryo/2.4G-battery-viewer/releases) 下载：
+
+- **`WirelessBattery-2.1.0-win64-setup.exe`（推荐）**：NSIS per-user 安装包，**不需要管理员权限**；默认装到 `D:\Programs\WirelessBattery`（有 D 盘时，否则 `%LOCALAPPDATA%\Programs\WirelessBattery`），安装时可改目录；可选开机自启；安装后在「设置 → 应用 → 已安装的应用」里可卸载。
+- `WirelessBattery-2.1.0-win64.zip`：便携版，解压即用，双击 `WirelessBattery.exe` 即可运行。
+- `SHA256SUMS`：校验文件，用 `certutil -hashfile <文件> SHA256` 对照。
+
+### 从源码运行 / 构建
+
+需要 Rust 工具链（rustup + `x86_64-pc-windows-gnu` 目标，**不需要 MSVC / MinGW**）。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File pack.ps1      # 编译并组装 dist\WirelessBattery
+powershell -ExecutionPolicy Bypass -File install.ps1   # 安装到项目内 app\ 并建快捷方式
 ```
 
-面板里会显示两台设备的电量，默认自动刷新，底部可以改刷新间隔。
+只调试 Python 读取逻辑（不需要 Rust）：
 
-- 只想看一眼：`python my_devices.py --once` —— 打印后退出
-- 想摸新设备的协议：`python app.py` —— 完整调试版，可枚举接口、转储 Feature Report、探测 Report ID、手动标定
+```powershell
+python my_devices.py --once      # 读一次，打印后退出
+python my_devices.py --service   # JSON-lines 服务模式（Rust 外壳用这个）
+```
+
+## 使用
+
+- **主窗口**：两张白色大数字卡显示鼠标 / 键盘百分比（带状态圆点）+ 设备列表卡 + 设置卡（优先级 / 低电量提醒 / 开机自启）+ 底部胶囊导航（立即刷新 / 提醒开关 / 自启开关 / 隐藏）。
+- **托盘图标**：左键切换主窗口显示/隐藏；右键菜单：显示主窗口 / 立即刷新 / 低电量提醒 / 开机自启 / 退出。
+- **关闭窗口**：只是隐藏到托盘，后台继续监控；点托盘菜单「退出」才真正结束。
+- **通知**：需要系统允许 Wireless Battery 通知；勿扰模式 / 专注助手会压住通知横幅。
 
 ## 用 prompt 做一份你自己的
 
-这套东西的价值不在代码，在**方法**。下面这段 prompt 把我做这个工具的全过程和结论都写进去了，
-交给一个**能动手的 Agent** 就能按你自己的设备重做一份。
+这套东西的价值不只在代码，更在**方法**。上游作者把逆向设备电量协议的全过程和结论写成了一份 prompt：
+把它交给一个**能动手的 Agent**（WorkBuddy / CodeBuddy / Cursor / Claude Code 这类能执行命令、读写文件的），按你自己的设备重做一份。
 
-> **为什么必须是 Agent，不能是聊天 AI？**
-> 这不是「写点代码」的活：要枚举本机 HID 接口、抓真实报文、试发命令、爆破 CRC、
-> 再到真机上验证——每一步都得**实际在这台电脑上跑起来**。
-> 纯聊天窗口只能给你一段猜出来的代码；能执行命令、能读写文件的 Agent 才调得通。
-> （WorkBuddy / CodeBuddy / Cursor / Claude Code 这类都属于 Agent。）
+- 上游 prompt：**[PROMPT.md](https://github.com/yszyszysz233/2.4G-battery-viewer/blob/main/PROMPT.md)**
+- 为什么必须是 Agent 而不是聊天 AI：要枚举本机 HID 接口、抓真实报文、试发命令、爆破 CRC、再真机验证——每一步都得实际在这台电脑上跑起来。
+- 本仓库的读取逻辑也是从同一套方法开始，之后把外壳换成了 Rust（协议部分保留在 `protocols.py` / `hid_core.py`）。
 
-1. **复制**下面折叠块里的 prompt（或直接打开 [`PROMPT.md`](PROMPT.md)）
-2. **贴给一个 Agent**：WorkBuddy / CodeBuddy / Cursor / Claude Code 这类都行（关键是要能执行命令、读写文件）
-3. **换成你的设备**：把 prompt 里「要读的两台设备」那一段替换掉。
-   不知道 VID/PID 就这样查：设备管理器 → 右键设备 → 属性 → 详细信息 → 硬件 Id，
-   会看到形如 `HID\VID_XXXX&PID_YYYY` 的值
-4. **让它跑通**：Agent 会给出一套初始实现。如果读不到电量，让它用完整版的
-   「原始探测 + 手动标定」把真实协议摸出来，再把结果补回 prompt 的协议段
-
-prompt 里已经写好了硬性约束、协议模板、7 条会踩的坑和验收标准，照做基本不会返工。
-
-<details>
-<summary><b>点开看完整 prompt（可直接复制）</b></summary>
-
-你是一个熟悉 Windows 底层开发的工程师，擅长用 Python `ctypes` 直接调用系统 DLL。
-请帮我做一个 **Windows 10/11 上的无线外设电量小工具**，要求如下。
-
-## 一、硬性约束
-
-1. **零第三方依赖**：只用 Python 标准库 + `ctypes`（GUI 用 `tkinter`）。
-   不要用 hidapi、pystray、Pillow、pywin32。
-2. **三种形态**：
-   - 简洁面板：只显示我这两台设备的两张卡片（大号百分比 + 进度条 + 数据来源）。
-   - 托盘常驻：通知区域两个图标，图标内容就是电量数字。
-   - 完整调试版：列出所有 HID 设备/接口，能转储 Feature Report、探测 Report ID、
-     试发命令、手动标定协议。
-3. **托盘交互**：右键图标 → 直接打开/前置简洁面板（已开则不重复开）；左键 → 立刻刷新一次；
-   悬停 tooltip 显示"设备名：电量（更新时间）"。
-4. **低 CPU**：用 `SetTimer` 驱动刷新（默认 60 秒，可调 30 秒~30 分钟），
-   空闲时不轮询、不 sleep 循环；读取放后台线程，界面不卡。
-5. **开机自启**：做成「启动」文件夹里的快捷方式（`.lnk`），
-   这样任务管理器 →「启动」标签里能直接看到、能启用/禁用。
-   不要用注册表 Run（虽然也能被任务管理器识别，但在启动文件夹里更直观、更容易管理）。
-   快捷方式目标是 `pythonw.exe` + 脚本路径，**不能弹黑窗**。
-6. **桌面入口用软连接**：桌面放一个指向项目目录的目录链接 + 指向启动脚本的文件链接，
-   不要复制脚本。目录优先真符号链接，没有管理员/开发者模式时降级用 junction（`mklink /J`），
-   文件降级用硬链接（`os.link`）。
-7. **不写任何日志文件**：只保留 `--debug` 参数时的控制台输出。
-8. 关闭托盘时进程必须真正退出，**不能留僵尸进程**（详见"已知的坑"）。
-
-## 二、要读的两台设备
-
-| 设备 | VID:PID | 说明 |
-|---|---|---|
-| ATK / VXE 无线鼠标 | `373B:1216` | 2.4G NANO 接收器 |
-| DARKRIM SHADOW 耳机 | `3654:6901` | 杰理（Jieli）方案 dongle |
-
-## 三、已验证的协议（直接照抄，不用再逆向）
-
-### 1) ATK / VXE 鼠标（Nordic 方案）
-
-- 接口：usage page `0xFF05`，输入 64 字节 / 输出 64 字节，**没有 Feature Report**。
-- Report ID：`0x08`（即报文首字节）。
-- 请求（64 字节，后面补 0）：
-
-  ```
-  08 7D 72 02 00 01 07 01 00 ... 00
-  ```
-
-- 回复校验：`resp[1] == 0x72 and resp[5] == 0x07`，**电量 = resp[7]**。
-- 收不到回复通常是因为鼠标在休眠，提示用户"动一下鼠标"。
-
-### 2) DARKRIM 耳机（杰理 JL_RCSP 私有协议）
-
-- 接口：VID `0x3654`，65 字节报文，**无 Report ID**（首字节就是 `0x00`）。
-- 帧格式：
-
-  ```
-  00 FE <seq> <10|11> 00 <02|03> <分片> <more> <len_LE16> <TLV 载荷> <CRC_BE16> 00...
-  ```
-
-- **CRC = CRC16-CCITT-FALSE（poly 0x1021, init 0xFFFF），
-  覆盖 `帧[1 : 10+len]`，大端存放在 `帧[10+len]`、`帧[11+len]`。**
-- 查询 = 把 TLV 长度置 0 发出去。TLV 类型：
-  `0x01`=状态/电量、`0x02`=设备名、`0x03`=EQ、`0x04`=dongle 固件、
-  `0x05`=耳机固件、`0x06`=状态码、`0x0B`=地址。
-- 读电量：发 `TLV 0x01`（长度 0），回复里 TLV `0x01` 的第一个字节就是电量百分比。
-- 可选信息：TLV `0x02` 给设备名（"DARKRIM SHADOW"）、`0x04`/`0x05` 给固件版本字符串。
-- 耳机没开机 / 没连上时，dongle 不回复任何数据 —— 要给出明确提示。
-
-### 3) 兜底（换设备时用）
-
-优先级：标准 HID 电量字段（Generic Device Controls `0x0006/0x0020` Battery Strength）→
-厂商协议表（Endgame `0x3367`、VAXEE `0x3057`、Nordic `0x1915`）→
-罗技 HID++ 2.0（特性 `0x1000/0x1004/0x1001`）→ 监听 Input Report →
-手动标定（把 Report ID / 电量字节下标 / 倍率存成 JSON）。
-
-## 四、已知的坑（务必规避）
-
-1. **绝对不要在同一 HID 句柄上"阻塞 ReadFile + 并发 WriteFile/IOCTL"** ——
-   实测会直接杀掉进程（连 Python 异常栈都没有）。
-   正确做法：用独立的、带 `FILE_FLAG_OVERLAPPED` 的读句柄 + 事件超时 + `CancelIoEx`。
-2. **系统独占的顶层集合**（鼠标/键盘/笔/触摸屏）只能用 `dwDesiredAccess=0` 打开，
-   能读属性和 Feature Report，但不能发指令。
-3. **销毁托盘窗口后必须 `PostQuitMessage(0)`**（在 `WM_DESTROY` 里发）。
-   只调 `DestroyWindow` 会留下"窗口没了、图标也没了、但进程还活着"的僵尸进程，
-   它还占着单实例锁 → 之后再也启动不起来，而且 `pythonw` 没有控制台，用户看不到任何报错。
-4. **Tkinter 不是线程安全的**：后台线程不要直接调 `root.after()`，
-   用 `queue.Queue` 把结果交给主线程，主线程用 `after(100, pump)` 取。
-5. **托盘图标不要"删了再加"**：`NIM_DELETE` 删掉的图标，用 `NIM_MODIFY` 是改不回来的，
-   必须重新 `NIM_ADD`。另外不做 DPI 声明的话图标会被系统缩放得发糊（要 `SetProcessDPIAware`）。
-6. **创建 .lnk 用纯 ctypes**：`CoCreateInstance(CLSID_ShellLink)` → `IShellLinkW` →
-   `QueryInterface(IPersistFile)` → `Save()`。vtable 下标：
-   `SetPath=20 SetArguments=11 SetWorkingDirectory=9 SetDescription=7 SetIconLocation=17`、
-   `GetPath=3 GetArguments=10 GetWorkingDirectory=8`；`Load=5 Save=6`。
-   GUID 字符串要用 `split("-", 3)` 解析（最后一节里还有连字符）。
-7. **别让常驻程序"自动纠正"用户设置**：托盘只应当**读**开机自启的真实状态，
-   绝不能因为读到一次不一致就替用户删/建启动项。
-
-## 五、验收标准
-
-1. `python my_devices.py --once` 能打印两行电量（鼠标 xx%、耳机 xx%）。
-2. 简洁面板里两张卡片显示正确百分比，颜色随电量变化（≥60 绿 / 30–59 黄 / <30 红）。
-3. 任务管理器 →「启动」标签里能看到「电量托盘」，可直接启用/禁用，
-   且与界面里的「开机自启」勾选框状态一致。
-4. 桌面上是链接（不是副本）：指向项目目录的目录链接 + 指向启动脚本的文件链接。
-5. 项目目录里**不产生任何日志文件**；`--debug` 时才有控制台输出。
-6. 连续启停托盘 3 次正常；退出后无残留进程、无残留托盘图标。
-7. 空闲时 CPU 占用接近 0（实测 75 秒内 < 0.5 秒 CPU）。
-
-</details>
+换成你的设备时，只需要把 prompt 里「要读的两台设备」替换掉；VID/PID 在设备管理器 → 属性 → 详细信息 → 硬件 Id 里查（形如 `HID\VID_XXXX&PID_YYYY`）。
 
 ## 环境要求
 
-- Windows 10 / 11
-- Python 3.10+（需要 `tkinter`，官方安装包默认自带）
+- Windows 10 / 11 x64
+- 安装包用户：**什么都不用装**（自带 Python 3.13 embeddable 运行时，Rust exe 约 490 KB）
+- 源码构建：Rust 工具链 + `x86_64-pc-windows-gnu` 目标；Python 3.10+ 仅用于单独调试读取逻辑
 
 ## 目录说明
 
 | 文件 | 说明 |
 |---|---|
-| `hid_win.py` | HID 底层：枚举接口、Feature Report 读写、异步 Input Report、字段解析 |
-| `battery.py` | 多策略电量读取 + 厂商协议表 + 手动标定 |
-| `darkrim_proto.py` | DARKRIM 杰理方案私有协议（帧构造 / CRC / TLV 解析） |
-| `bt_battery.py` | 蓝牙耳机 HFP 电量（未公开 PnP 属性） |
-| `my_devices.py` | **主界面**（简洁面板） |
-| `tray_app.py` | 托盘程序（`Shell_NotifyIconW` + `SetTimer`，空闲几乎不占 CPU） |
-| `tray_common.py` | 配置、开机自启、进程间消息 |
-| `win_icon.py` | 点阵数字 → ICO → HICON（图标就是电量数字） |
-| `win_link.py` | 软连接：符号链接 / 目录 junction / 硬链接，按权限自动降级 |
-| `win_shell.py` | 已知文件夹路径 + 用 ctypes COM 创建 `.lnk` |
-| `app.py` | 完整调试版界面 |
-| `PROMPT.md` | 把整个项目整理成一份可复用的提示词 |
+| `tray-app/src/main.rs` | 入口：单实例互斥量、AUMID 应用身份、GDI+ 启动、消息循环 |
+| `tray-app/src/window.rs` | 主窗口：Material 风格面板绘制、交互、通知文案 |
+| `tray-app/src/tray.rs` | 单个托盘图标（数字徽章）、tooltip、右键菜单、气泡通知 |
+| `tray-app/src/backend.rs` | 启动/守护 Python 服务进程、JSON-lines 协议、20%/10% 阈值检测 |
+| `tray-app/src/theme.rs` | Material 浅色设计令牌（画布 / 卡片 / 主色 / 语义色 / 等级色） |
+| `tray-app/src/settings.rs` / `priority.rs` / `state.rs` / `util.rs` | 设置持久化 / 进程优先级 / 共享状态 / 时间与编码工具 |
+| `tray-app/src/gdiplus.rs` / `win32.rs` | GDI+ 平面 API 绑定 / Win32 薄封装 |
+| `my_devices.py` | Python 服务入口（`--once` / `--service` / `--install-shortcuts` / `--autostart` 等） |
+| `protocols.py` | Logitech HID++ 2.0、VK75 私有协议、自定义标定 profile |
+| `hid_core.py` | 纯 ctypes 的 HID 枚举 / 读写（独立读句柄 + 超时，不阻塞主循环） |
+| `win32_lnk.py` / `win32_autostart.py` / `win32_links.py` | 纯 ctypes COM 创建 `.lnk`、开机自启、桌面/开始菜单入口 |
+| `tools/embed_resources.py` | 给 exe 写图标 / manifest / 版本信息（`UpdateResourceW`，免 windres） |
+| `installer/` / `tools/build_installer.ps1` | NSIS 安装包脚本与构建脚本 |
+| `pack.ps1` / `install.ps1` / `uninstall.ps1` / `release.ps1` | 打包 / 安装 / 卸载 / 发布（安装包 + 便携 zip + SHA256SUMS） |
+| `docs/` | 截图（panel / tray / notification / 20% 与 10% 通知） |
 
 ## 两个值得一提的实现细节
 
-1. **同一 HID 句柄上并发「阻塞读 + 写」会直接杀掉进程**（连异常栈都没有）。
-   正确做法是独立的 `FILE_FLAG_OVERLAPPED` 读句柄 + 事件超时 + `CancelIoEx`。
-2. **销毁托盘窗口后必须 `PostQuitMessage(0)`**。只调 `DestroyWindow` 会留下
-   「窗口和图标都没了、但进程还活着」的僵尸进程，它占着单实例锁，导致之后再启动都没反应。
-
-更多坑见 [PROMPT.md](PROMPT.md)。
+1. **通知认的是「应用身份」而不是 exe 文件名**：`SetCurrentProcessExplicitAppUserModelID("WirelessBattery.Desktop")` + 开始菜单里带同一 AUMID 的快捷方式 + `HKCU\Software\Classes\AppUserModelId\WirelessBattery.Desktop` 注册。这样 Windows 通知和任务管理器都显示「Wireless Battery」，而不是「未知应用」或 `WirelessBattery.exe`。托盘气泡通知用 `NIM_MODIFY` + `NIF_INFO`（`NIIF_USER | NIIF_LARGE_ICON`），头像就是托盘那个数字图标。
+2. **单个托盘图标 + 每 2 秒刷新数字**：托盘图标不删了重加（`NIM_DELETE` 后 `NIM_MODIFY` 改不回来），只做 `NIM_MODIFY` 换图标；数字徽章按等级变色；DPI 走 Per-Monitor-V2；关闭窗口只隐藏，退出走托盘菜单。
 
 ## 隐私
 
 - **不联网**：没有任何 http / socket / urllib / 遥测调用，所有读取都在本地 HID 层完成。
-- **不写日志**：默认不产生任何日志文件；只有 `--debug` 时才往控制台打印。
+- **不写日志**：默认不产生日志文件；只有设置环境变量 `BATTERY_TRAY_DEBUG=1` 时才写 `%TEMP%\battery-tray-debug.log`。
 - **不上传**：设备序列号、地址等信息只在内存里用，不落盘。
+
+## 与上游的差异
+
+| 方面 | 上游 | 本仓库 |
+|---|---|---|
+| 外壳 | Python + tkinter 面板，ctypes 托盘 | Rust 原生 Win32 + GDI+ 自绘外壳 |
+| 界面 | 简洁面板（两张卡片） | Material 风格浅色紧凑面板（446×627） |
+| 刷新 | `SetTimer` 驱动，默认 60 秒可调 | 固定每 2 秒实时刷新 |
+| 托盘 | 每台设备一个数字图标 | 单个图标，徽章显示全部设备最低电量 |
+| 通知 | 无低电量阈值提醒 | 20% / 10% Windows 通知（带设备全名） |
+| 设备 | ATK/VXE 无线鼠标、DARKRIM SHADOW 耳机 | Logitech G PRO X SUPERLIGHT 2 SE、Valkyrie VK75 |
+| 分发 | 源码运行（需自装 Python 3.10+） | exe 安装包（NSIS per-user，免管理员）/ 便携目录，自带 Python 3.13 |
+| 构建 | 无 | `pack.ps1` / `release.ps1` / GitHub Actions |
+
+上游代码与协议实现的版权归原作者所有，详见 [NOTICE](NOTICE)。
+
+## 卸载
+
+- 安装包版本：Windows「设置 → 应用 → 已安装的应用」里卸载 Wireless Battery，或运行安装目录里的 `Uninstall.exe`。
+- 源码安装版本：`powershell -ExecutionPolicy Bypass -File uninstall.ps1`（加 `-KeepSettings` 保留设置）。
+
+## 数据位置
+
+- `%APPDATA%\WirelessBattery\settings.json`：窗口位置、进程优先级、低电量提醒开关、已提醒过的阈值（每台设备 20 / 10）。
+- `HKCU\Software\Classes\AppUserModelId\WirelessBattery.Desktop`：应用身份（通知 / 任务栏显示名与图标）。
+- 桌面 `Wireless Battery.lnk`、开始菜单 `Wireless Battery.lnk`、启动文件夹 `Wireless Battery.lnk`。
+
+## 已知说明 / 注意
+
+- **鼠标、键盘自动休眠是正常现象**：休眠时读不到实时值，程序保留上一次读数并标注「休眠 · 上次读数」（百分比仍显示上次值），恢复使用后自动更新回实时值；不需要特殊处理。
+- **Win11 托盘溢出区**：新托盘图标默认收进任务栏右下角的 **^** 溢出区，拖到任务栏上就能常驻显示。
+- **勿扰模式 / 专注助手**：会压住通知横幅；验收通知时先关闭，并在「设置 → 系统 → 通知」里确认 Wireless Battery 已允许通知。
+- **低完整性目录**：如果从受管/低完整性目录（例如某些安全软件限制的目录）直接运行 exe，托盘注册会失败（`Shell_NotifyIconW` 返回 `ERROR_ACCESS_DENIED`）。用安装包安装到普通目录，或把程序放到非受管目录即可。
 
 ## 说明
 
-私有协议部分是通过逆向厂商软件 + 抓包分析得到的，仅供学习与个人使用。
+私有协议部分是通过逆向厂商软件 + 抓包分析得到的，仅供学习与个人使用。上游仓库没有 LICENSE 文件（默认版权保留，并非 MIT/GPL），本仓库暂不添加统一 LICENSE，使用、修改、再分发前请先阅读 [NOTICE](NOTICE) 并联系原作者确认许可。
+
+## 上游与致谢
+
+- 上游项目：[yszyszysz233/2.4G-battery-viewer](https://github.com/yszyszysz233/2.4G-battery-viewer)
+- 本仓库（fork）：[bakaryo/2.4G-battery-viewer](https://github.com/bakaryo/2.4G-battery-viewer)
+
+本项目的起点是上游这个纯 Python + ctypes 的「设备电量查看器」；本仓库沿用「纯本机、零第三方 Python 依赖、不联网、不写日志」的思路，把外壳与系统集成用 Rust 重写，并新增了 20%/10% 通知、单托盘最低电量、安装包等。

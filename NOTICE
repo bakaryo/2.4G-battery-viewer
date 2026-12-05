@@ -1,0 +1,64 @@
+# NOTICE · 来源与版权说明
+
+本仓库是以下上游项目的 **Rust 重写 / 衍生版本**（GitHub fork）：
+
+| 项目 | 地址 |
+|---|---|
+| 上游项目 2.4G-battery-viewer（原作者 yszyszysz233） | https://github.com/yszyszysz233/2.4G-battery-viewer |
+| 本仓库（fork） | https://github.com/bakaryo/2.4G-battery-viewer |
+
+## 上游许可证状态
+
+上游项目**没有提供 LICENSE 文件**（GitHub API 显示 `license: null`）。
+在没有明确许可证的情况下，默认适用版权法：上游代码的版权归原作者 **yszyszysz233** 所有，
+保留所有权利（All rights reserved），**并未**以 MIT / GPL / Apache 等任何开源许可证授权。
+
+因此：
+
+- 本仓库**不会**给上游代码套用任何开源许可证，也不把上游代码重新授权为 MIT/GPL。
+- 本仓库**暂不添加统一的 LICENSE 文件**，避免对衍生作品整体做出无权限的授权声明。
+- 引用、复制、再分发上游代码前，请先联系原作者取得许可。
+
+## 本仓库的改动
+
+本仓库把上游的「Python + tkinter 面板 + ctypes 托盘」重写为「Rust 原生外壳 + Python HID 服务」：
+
+- `tray-app/`：Rust（Win32 + GDI+ 自绘）原生外壳，负责窗口、单托盘图标、Windows 通知、进程管理；
+- `my_devices.py` / `protocols.py` / `hid_core.py` / `win32_*.py`：重写的 Python HID 读取与系统集成服务；
+- 界面改为 Material 风格浅色面板；固定每 2 秒实时刷新；电量跌破 20% / 10% 时发 Windows 低电量通知；
+- 设备适配改为 Logitech G PRO X SUPERLIGHT 2 SE（`046D:C547`）与 Valkyrie VK75（`05AC:024F`）；
+- 新增 `pack.ps1` / `install.ps1` / `release.ps1` 与 GitHub Actions 构建、发布流程。
+
+新增的 Rust 外壳与重写代码由本仓库作者编写；**在上游许可证问题澄清前，本仓库不对此部分单独提供开源许可证**（保留所有权利）。
+如果后续取得上游作者的书面许可，会在这里补充许可证信息。
+
+## 第三方组件
+
+- 随包 Python 运行时来自 python.org 的 Python 3.13 embeddable 发行版，遵循 PSF License（见发布包内 `runtime/python/LICENSE.txt`）。
+- Rust 依赖（`windows-sys`、`serde`、`serde_json`）遵循各自许可证；`tray-app/vendor/libgdiplus.a` 是链接 GDI+ 所需的导入库，GDI+ 属于 Windows 系统组件。
+
+## 联系方式
+
+- 上游作者：https://github.com/yszyszysz233
+- 本仓库维护者：https://github.com/bakaryo
+
+---
+
+# NOTICE (English, short)
+
+This repository is a Rust rewrite / derivative of
+[yszyszysz233/2.4G-battery-viewer](https://github.com/yszyszysz233/2.4G-battery-viewer)
+and is published as a GitHub fork.
+
+The upstream project has **no LICENSE file** (GitHub reports `license: null`). Its source code remains
+copyright of the original author (yszyszysz233), all rights reserved, and is **not** licensed under
+MIT / GPL / Apache or any other open-source license.
+
+Accordingly, this repository adds no unified LICENSE file and does not relicense the upstream code.
+The rewritten Rust shell and Python service in this repository were authored by bakaryo; no license is
+granted for them here pending clarification of the upstream licensing. Contact the upstream author before
+redistributing upstream-derived code.
+
+The bundled Python 3.13 embeddable runtime is distributed under the PSF License (see
+`runtime/python/LICENSE.txt` inside release archives). Rust crates and GDI+ remain under their respective
+licenses.
