@@ -1,0 +1,12 @@
+# GitHub linguist 语言统计
+* text=auto
+
+# Rust 外壳 + Python 后端都要算进语言统计
+*.rs text linguist-detectable=true
+*.py text linguist-detectable=true
+
+# 二进制/资源文件不计入语言统计
+tray-app/vendor/libgdiplus.a binary
+*.ico binary
+*.png binary
+*.zip binary
